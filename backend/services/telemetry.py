@@ -16,9 +16,13 @@ from typing import Any, Literal
 import sentry_sdk
 from sentry_sdk.integrations.argv import ArgvIntegration
 from sentry_sdk.integrations.asyncio import AsyncioIntegration
-from sentry_sdk.integrations.logging import LoggingIntegration, ignore_logger
+from sentry_sdk.integrations.logging import (
+    LoggingIntegration,
+    ignore_logger_for_events,
+)
 from sentry_sdk.integrations.modules import ModulesIntegration
-from sentry_sdk.types import Event, Hint
+from sentry_sdk.traces import Span
+from sentry_sdk.types import Event, Hint, SpanJSON
 
 from backend.models.interface import InterfaceModel, SentryTelemetry
 from backend.models.scheduler import TaskOptionValue
@@ -153,18 +157,20 @@ def _init() -> None:
         },
         max_request_body_size="never",
         auto_session_tracking=False,
+        # 失败消息的调用栈只是遥测收尾线程本身，没有排查价值
+        attach_stacktrace=False,
         traces_sampler=_traces_sampler,
         # 自动启用集成会按名称动态导入几十个模块；Nuitka 打包产物不含这些模块，导入失败会让 init 整体失败
         auto_enabling_integrations=False,
         # 日志只作为 breadcrumb；运行失败由 RunTrace 统一上报，避免重复事件
-        integrations=[LoggingIntegration(event_level=None)],
+        integrations=[LoggingIntegration(level=None, event_level=None)],
         disabled_integrations=[ArgvIntegration, ModulesIntegration, AsyncioIntegration],
         before_send=_before_send,
-        before_send_transaction=_before_send,
+        before_send_span=_before_send_span,
         shutdown_timeout=2,
     )
     # 运行失败日志带有前置命令/设备地址原文，失败由 RunTrace 以脱敏形式单独上报
-    ignore_logger("backend.maa_worker.execution")
+    ignore_logger_for_events("backend.maa_worker.execution")
     sentry_sdk.set_user({"id": _install_id()})
     sentry_sdk.start_session(session_mode="application")
 
@@ -220,6 +226,15 @@ def _before_send(event: Event, _hint: Hint) -> Event:
     return scrubbed
 
 
+def _before_send_span(span: SpanJSON, _hint: Hint) -> SpanJSON:
+    span["name"] = _scrub_text(span["name"])
+    attributes = _scrub(span.get("attributes", {}))
+    # 根 span 自动附带 sys.argv，含安装路径与命令行参数
+    attributes.pop("process.command_args", None)
+    span["attributes"] = attributes
+    return span
+
+
 def summarize_options(
     values: dict[str, TaskOptionValue],
     interface: InterfaceModel,
@@ -256,21 +271,33 @@ def summarize_options(
     return summary
 
 
-def _span_status(ok: bool | None) -> str:
-    if ok is None:
-        return "cancelled"
-    return "ok" if ok else "internal_error"
+def _option_attributes(summary: dict[str, Any]) -> dict[str, str]:
+    """span 属性只接受基本类型，把选项摘要展平成 options.<name>[.<field>]。"""
+    attributes: dict[str, str] = {}
+    for name, value in summary.items():
+        if isinstance(value, dict):
+            for field, field_value in value.items():
+                attributes[f"options.{name}.{field}"] = field_value
+        else:
+            attributes[f"options.{name}"] = value
+    return attributes
 
 
 class RunTrace:
-    """一次整批运行的记录；跨协程与任务线程收集时间戳，finish() 时一次性构建 transaction。"""
+    """一次整批运行的 span 树；根 span 不挂到 scope 上，任务线程与 sink 线程显式指定父 span。"""
 
     def __init__(self, origin: str):
         self._started = time.time()
         self._origin = origin
         self._lock = threading.Lock()
-        self._task_spans: list[dict[str, Any]] = []
-        self._nodes: list[dict[str, Any]] = []
+        self._root = sentry_sdk.start_span(
+            name="mwu.run",
+            attributes={"sentry.op": "mwu.run", "run.origin": origin},
+            parent_span=None,
+            active=False,
+        )
+        self._open_task: Span | None = None
+        self._task_count = 0
         self._failed_task: str | None = None
         self._context: dict[str, str | None] = {}
 
@@ -286,43 +313,55 @@ class RunTrace:
             "controller.name": controller_name,
             "resource": resource,
         }
+        self._root.set_attributes(
+            {k: v for k, v in self._context.items() if v is not None}
+        )
 
     def task_started(self, task_name: str, option_summary: dict[str, Any]) -> None:
+        span = sentry_sdk.start_span(
+            name=task_name,
+            attributes={"sentry.op": "mwu.task", **_option_attributes(option_summary)},
+            parent_span=self._root,
+            active=False,
+        )
         with self._lock:
-            self._task_spans.append(
-                {
-                    "name": task_name,
-                    "start": time.time(),
-                    "end": None,
-                    "ok": None,
-                    "options": option_summary,
-                }
-            )
+            self._open_task = span
+            self._task_count += 1
 
     def task_finished(self, task_name: str, succeeded: bool) -> None:
         with self._lock:
-            record = self._task_spans[-1]
-            record["end"] = time.time()
-            record["ok"] = succeeded
+            self._end_open_task("succeeded" if succeeded else "failed")
             if not succeeded and self._failed_task is None:
                 self._failed_task = task_name
 
     def fail_open_task(self) -> None:
         """任务循环抛异常时，把已开始未结束的任务记为失败。"""
         with self._lock:
-            if not self._task_spans or self._task_spans[-1]["end"] is not None:
+            span = self._open_task
+            if span is None:
                 return
-            record = self._task_spans[-1]
-            record["end"] = time.time()
-            record["ok"] = False
+            self._end_open_task("failed")
             if self._failed_task is None:
-                self._failed_task = record["name"]
+                self._failed_task = span.name
+
+    def _end_open_task(self, result: str) -> None:
+        span = self._open_task
+        if span is None:
+            return
+        span.set_attribute("task.result", result)
+        span.status = "error" if result == "failed" else "ok"
+        span.end()
+        self._open_task = None
 
     def node_result(self, msg: str, name: str, task_id: str) -> None:
-        with self._lock:
-            self._nodes.append(
-                {"msg": msg, "name": name, "task_id": task_id, "at": time.time()}
-            )
+        span = sentry_sdk.start_span(
+            name=msg,
+            attributes={"sentry.op": "mwu.node", "node": name, "task_id": task_id},
+            parent_span=self._root,
+            active=False,
+        )
+        span.status = "error" if msg.endswith(".Failed") else "ok"
+        span.end()
 
     def finish(self, status: str, error: str | None, *, stage: str | None) -> None:
         global _current_run
@@ -333,53 +372,26 @@ class RunTrace:
                 _current_run = None
 
     def _finish(self, status: str, error: str | None, *, stage: str | None) -> None:
-        if not _active():
-            return
         with self._lock:
-            records = list(self._task_spans)
-            nodes = list(self._nodes)
+            # 停止打断的任务没有 task_finished
+            self._end_open_task("cancelled")
+            task_count = self._task_count
             failed_task = self._failed_task
         # MAA 任务 succeeded=False 不会让整批运行失败，但遥测按失败上报
         if status == "success" and failed_task is not None:
             status = "failed"
             stage = "task"
             error = f"任务未成功: {failed_task}"
+        self._root.set_attributes({"task_count": task_count, "run.status": status})
+        self._root.status = "error" if status == "failed" else "ok"
+        self._root.end()
+        if not _active() or status != "failed":
+            return
         with sentry_sdk.new_scope() as scope:
             scope.set_tag("run.origin", self._origin)
             scope.set_tag("run.status", status)
             for key, value in self._context.items():
                 scope.set_tag(key, value)
-
-            tx = sentry_sdk.start_transaction(
-                name="mwu.run", op="mwu.run", start_timestamp=self._started
-            )
-            tx.set_data("task_count", len(records))
-            for record in records:
-                span = tx.start_child(
-                    op="mwu.task",
-                    description=record["name"],
-                    start_timestamp=record["start"],
-                )
-                span.set_data("options", record["options"])
-                span.set_status(_span_status(record["ok"]))
-                span.finish(end_timestamp=record["end"] or time.time())
-            for node in nodes:
-                span = tx.start_child(
-                    op="mwu.node", description=node["msg"], start_timestamp=node["at"]
-                )
-                span.set_data("node", node["name"])
-                span.set_data("task_id", node["task_id"])
-                span.set_status(
-                    "internal_error" if node["msg"].endswith(".Failed") else "ok"
-                )
-                span.finish(end_timestamp=node["at"])
-            tx.set_status(
-                {"success": "ok", "stopped": "cancelled"}.get(status, "internal_error")
-            )
-            tx.finish()
-
-            if status != "failed":
-                return
             failure_stage = stage or "task"
             scope.set_tag("failure.stage", failure_stage)
             scope.fingerprint = [

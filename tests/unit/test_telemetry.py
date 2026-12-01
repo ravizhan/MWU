@@ -144,12 +144,16 @@ def test_trace_node_records_only_during_active_run(monkeypatch):
     monkeypatch.setattr(telemetry, "_config", SentryTelemetry(dsn="x"))
     monkeypatch.setattr(telemetry, "_current_run", None)
     details = {"name": "Node", "task_id": 7, "focus": {"secret": "x"}}
+    recorded: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(
+        telemetry.RunTrace,
+        "node_result",
+        lambda _self, msg, name, task_id: recorded.append((msg, name, task_id)),
+    )
 
     telemetry.trace_node("Node.PipelineNode.Failed", details)
     run = telemetry.start_run("manual")
     assert run is not None
     telemetry.trace_node("Node.PipelineNode.Failed", details)
 
-    assert [{k: v for k, v in node.items() if k != "at"} for node in run._nodes] == [
-        {"msg": "Node.PipelineNode.Failed", "name": "Node", "task_id": "7"}
-    ]
+    assert recorded == [("Node.PipelineNode.Failed", "Node", "7")]
