@@ -85,6 +85,14 @@ export const customDeviceAddressSchema = z.discriminatedUnion("type", [
     type: z.literal("Linux"),
     address: z.string().trim().min(1, "Linux device address must not be empty"),
   }),
+  z.object({
+    type: z.literal("IOS"),
+    address: z
+      .string()
+      .trim()
+      .min(1, "IOS device UDID must not be empty")
+      .refine((udid) => !udid.includes("\0"), "IOS device UDID must not contain NUL"),
+  }),
 ])
 
 /** PlayCover address schema for connection store. */

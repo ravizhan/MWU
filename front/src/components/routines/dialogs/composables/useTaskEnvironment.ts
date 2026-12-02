@@ -30,6 +30,7 @@ export interface TaskEnvironment {
 function isDeviceControllerType(type: string): type is DeviceControllerType {
   return (
     type === "Adb" ||
+    type === "IOS" ||
     type === "Win32" ||
     type === "Gamepad" ||
     type === "MacOS" ||

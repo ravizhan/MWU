@@ -55,6 +55,16 @@ export interface PlayCoverController {
   uuid?: string
 }
 
+export type IOSConnection = "Auto" | "USB" | "WiFi"
+
+export interface IOSController {
+  udid?: string
+  connection?: IOSConnection
+  config?: Record<string, unknown>
+  /** `Stream` / `ScreenshotService`，用 `|` 或 `,` 组合 */
+  screencap?: string
+}
+
 export type LinuxInput = "Wlr" | "UInput" | "Libei"
 export type LinuxScreencap = "Wlr" | "PipeWire"
 export type LinuxPipewireSource = "Gamescope" | "Portal"
@@ -75,7 +85,7 @@ export interface GamepadController {
   screencap?: GamepadScreencap
 }
 
-export type ControllerType = "Adb" | "Win32" | "MacOS" | "PlayCover" | "Linux" | "Gamepad"
+export type ControllerType = "Adb" | "IOS" | "Win32" | "MacOS" | "PlayCover" | "Linux" | "Gamepad"
 
 export interface Controller {
   name: string
@@ -84,6 +94,7 @@ export interface Controller {
   icon?: string
   type: ControllerType
   adb?: Record<string, unknown>
+  ios?: IOSController
   win32?: Win32Controller
   macos?: MacOSController
   playcover?: PlayCoverController

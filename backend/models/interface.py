@@ -44,6 +44,9 @@ INPUT_METHOD_INTS: dict[str, int] = {
 
 GAMEPAD_TYPE_INTS: dict[str, int] = {"Xbox360": 0, "DualShock4": 1, "DS4": 1}
 
+IOS_SCREENCAP_METHOD_INTS: dict[str, int] = {"Stream": 1, "ScreenshotService": 2}
+IOS_CONNECTION_METHOD_INTS: dict[str, int] = {"Auto": 0, "USB": 1, "WiFi": 2}
+
 
 def validate_regex(v: Any, info: ValidationInfo) -> Any:
     if v is None or isinstance(v, re.Pattern):
@@ -135,6 +138,35 @@ class PlayCoverController(BaseModel):
     uuid: str | None = None
 
 
+class IOSController(BaseModel):
+    """iOS 真机控制器配置，经由已运行的 xdb Server 连接"""
+
+    udid: str | None = None
+    connection: Literal["Auto", "USB", "WiFi"] | None = "Auto"
+    config: dict[str, Any] | None = None
+    screencap: str | None = None
+
+    @field_validator("screencap")
+    @classmethod
+    def check_screencap(cls, v: str | None) -> str | None:
+        if v is not None:
+            ios_screencap_methods(v)
+        return v
+
+
+def ios_screencap_methods(value: str | None) -> int | None:
+    """`Stream|ScreenshotService`（`|` 或 `,` 分隔）转为位掩码；未设置返回 None。"""
+    if value is None:
+        return None
+    names = [name.strip() for name in re.split(r"[|,]", value) if name.strip()]
+    if not names:
+        raise ValueError("ios.screencap 不能为空")
+    methods = 0
+    for name in names:
+        methods |= _method_int(IOS_SCREENCAP_METHOD_INTS, name, "ios.screencap")
+    return methods
+
+
 class MacOSController(BaseModel):
     """MacOS 控制器配置"""
 
@@ -199,7 +231,7 @@ class Controller(BaseModel):
     label: str | None = None
     description: str | None = None
     icon: str | None = None
-    type: Literal["Adb", "Win32", "MacOS", "PlayCover", "Linux", "Gamepad"]
+    type: Literal["Adb", "IOS", "Win32", "MacOS", "PlayCover", "Linux", "Gamepad"]
     display_short_side: PositiveInt | None = 720
     display_long_side: PositiveInt | None = None
     display_expand: tuple[PositiveInt, PositiveInt] | None = None
@@ -208,6 +240,7 @@ class Controller(BaseModel):
     attach_resource_path: list[str] | None = None
     option: list[str] | None = None
     adb: AdbController | None = None
+    ios: IOSController | None = None
     win32: Win32Controller | None = None
     macos: MacOSController | None = None
     playcover: PlayCoverController | None = None
@@ -233,13 +266,17 @@ class Controller(BaseModel):
         return self
 
 
-def _method_int(mapping: dict[str, int], value: str | None, field: str) -> int | None:
-    if value is None:
-        return None
+def _method_int(mapping: dict[str, int], value: str, field: str) -> int:
     try:
         return mapping[value]
     except KeyError:
         raise ValueError(f"无效的 {field} 方法: {value}") from None
+
+
+def _optional_method_int(
+    mapping: dict[str, int], value: str | None, field: str
+) -> int | None:
+    return None if value is None else _method_int(mapping, value, field)
 
 
 def controller_method_ints(
@@ -255,11 +292,13 @@ def controller_method_ints(
         win32 = controller.win32
     if isinstance(win32, Win32Controller):
         return {
-            "screencap": _method_int(
+            "screencap": _optional_method_int(
                 SCREENCAP_METHOD_INTS, win32.screencap, "screencap"
             ),
-            "mouse": _method_int(INPUT_METHOD_INTS, win32.mouse, "mouse"),
-            "keyboard": _method_int(INPUT_METHOD_INTS, win32.keyboard, "keyboard"),
+            "mouse": _optional_method_int(INPUT_METHOD_INTS, win32.mouse, "mouse"),
+            "keyboard": _optional_method_int(
+                INPUT_METHOD_INTS, win32.keyboard, "keyboard"
+            ),
         }
 
     gamepad = controller if isinstance(controller, GamepadController) else None
@@ -267,10 +306,10 @@ def controller_method_ints(
         gamepad = controller.gamepad
     if isinstance(gamepad, GamepadController):
         return {
-            "screencap": _method_int(
+            "screencap": _optional_method_int(
                 SCREENCAP_METHOD_INTS, gamepad.screencap, "screencap"
             ),
-            "gamepad_type": _method_int(
+            "gamepad_type": _optional_method_int(
                 GAMEPAD_TYPE_INTS, gamepad.gamepad_type, "gamepad_type"
             ),
         }

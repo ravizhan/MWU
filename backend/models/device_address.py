@@ -9,7 +9,7 @@ import re
 from ipaddress import IPv4Address
 from typing import Literal
 
-DeviceType = Literal["Adb", "Win32", "Gamepad", "MacOS", "PlayCover", "Linux"]
+DeviceType = Literal["Adb", "IOS", "Win32", "Gamepad", "MacOS", "PlayCover", "Linux"]
 
 _IPV4_PORT_PATTERN = re.compile(r"^([^:]+):(\d+)$")
 
@@ -65,6 +65,10 @@ def _canonicalize_strict_type(device_type: str, text: str) -> str:
         if not text:
             raise ValueError("Linux device address must not be empty")
         return text
+    if device_type == "IOS":
+        if not text or "\0" in text:
+            raise ValueError("IOS device address must be a nonempty UDID")
+        return text
     if device_type in ("Win32", "MacOS"):
         if not text.isdigit() or int(text) <= 0:
             raise ValueError(f"{device_type} address must be a positive window id")
@@ -78,6 +82,7 @@ def canonicalize_custom_device_address(device_type: str, address: str) -> str:
     """Validate and canonicalize a custom (user-entered) device address.
 
     Adb/PlayCover: must be IPv4:port.
+    IOS: non-empty device UDID.
     Linux: non-empty Wayland socket path or gamescope identifier.
     Win32/MacOS: positive integer window id (hWnd / CGWindowID).
     Gamepad: hWnd|type where type is 0 or 1.
@@ -93,6 +98,7 @@ def canonicalize_runtime_device_address(device_type: str, address: str) -> str:
 
     Adb: any non-empty string (USB serial allowed).
     PlayCover: must be IPv4:port.
+    IOS: non-empty device UDID.
     Win32/MacOS: positive integer window id (hWnd / CGWindowID).
     Gamepad: hWnd|type where type is 0 or 1.
     Linux: non-empty Wayland socket path or gamescope identifier.

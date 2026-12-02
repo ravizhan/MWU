@@ -40,7 +40,12 @@ export function getDeviceIdentity(deviceInfo: ConnectableDevice): string {
 
 /** Stable identity for a persisted last-connected snapshot (same semantics as getDeviceIdentity). */
 export function getStoredDeviceIdentity(stored: PanelLastConnectedDevice): string {
-  if (stored.type === "Adb" || stored.type === "PlayCover" || stored.type === "Linux") {
+  if (
+    stored.type === "Adb" ||
+    stored.type === "IOS" ||
+    stored.type === "PlayCover" ||
+    stored.type === "Linux"
+  ) {
     return stored.address
   }
   if (stored.type === "Win32" || stored.type === "MacOS") {
@@ -102,6 +107,9 @@ export function buildDeviceFingerprint(deviceInfo: ConnectableDevice): string {
   if (deviceInfo.type === "Linux") {
     return `linux|${deviceInfo.address}`
   }
+  if (deviceInfo.type === "IOS") {
+    return `ios|${deviceInfo.address}`
+  }
   return `playcover|${deviceInfo.address}|${deviceInfo.uuid || ""}`
 }
 
@@ -129,6 +137,9 @@ export function getStoredDeviceFingerprint(stored: PanelLastConnectedDevice): st
   }
   if (normalizedType === "linux") {
     return `linux|${stored.address}`
+  }
+  if (normalizedType === "ios") {
+    return `ios|${stored.address}`
   }
   return `playcover|${stored.address}|${stored.uuid}`
 }

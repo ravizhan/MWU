@@ -6,7 +6,14 @@ export interface PostDeviceResult {
   message: string
 }
 
-export type DeviceControllerType = "Adb" | "Win32" | "Gamepad" | "MacOS" | "PlayCover" | "Linux"
+export type DeviceControllerType =
+  | "Adb"
+  | "IOS"
+  | "Win32"
+  | "Gamepad"
+  | "MacOS"
+  | "PlayCover"
+  | "Linux"
 
 export interface AdbDevice {
   type: "Adb"
@@ -59,8 +66,18 @@ export interface LinuxDevice {
   address: string
 }
 
+/** address 是设备 UDID */
+export interface IOSDevice {
+  type: "IOS"
+  name?: string
+  address: string
+  screencap_methods?: number
+  state?: string
+}
+
 export type ConnectableDevice =
   | AdbDevice
+  | IOSDevice
   | Win32Device
   | GamepadDevice
   | MacOSDevice
