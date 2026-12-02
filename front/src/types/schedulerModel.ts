@@ -1,3 +1,4 @@
+import type { DeviceControllerType } from "@/services/api"
 import type { PreTaskCommand } from "@/types/taskConfigModel"
 
 export type TriggerType = TriggerConfig["type"]
@@ -48,7 +49,7 @@ export interface TaskExecutionPayload {
 
 export interface ScheduledTaskDeviceConfig {
   controller_name: string
-  device_type: "Adb" | "Win32" | "Gamepad" | "MacOS" | "PlayCover" | "Linux"
+  device_type: DeviceControllerType
   device_address: string
 }
 

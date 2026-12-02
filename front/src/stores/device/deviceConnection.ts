@@ -1075,9 +1075,9 @@ function buildStoredLastConnectedDevice(
       uuid: "",
     }
   }
-  if (deviceInfo.type === "Linux") {
+  if (deviceInfo.type === "Linux" || deviceInfo.type === "IOS") {
     return {
-      type: "Linux",
+      type: deviceInfo.type,
       controller_name: controllerName,
       fingerprint: buildDeviceFingerprint(deviceInfo),
       adb_path: "",

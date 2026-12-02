@@ -36,7 +36,7 @@ class DeviceModel(BaseModel):
 
     @model_validator(mode="after")
     def _validate_device_fields(self) -> "DeviceModel":
-        if self.type in ("Adb", "PlayCover", "Linux"):
+        if self.type in ("Adb", "IOS", "PlayCover", "Linux"):
             self.address = canonicalize_runtime_device_address(self.type, self.address)
         elif self.type in ("Win32", "MacOS"):
             self.hWnd = int(

@@ -35,6 +35,7 @@ class TestHotkeyValueToCodes:
         [
             ("Win32", (0x41, 0x12, 0)),
             ("Adb", (29, 57, 0)),
+            ("IOS", (29, 57, 0)),
             ("Linux", (30, 56, 0)),
             ("MacOS", (0x00, 0x3A, 0)),
             (None, (0x41, 0x12, 0)),

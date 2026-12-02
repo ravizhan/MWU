@@ -1,3 +1,4 @@
+import type { DeviceControllerType } from "@/services/api"
 import type { TaskOptionValue } from "@/types/schedulerModel"
 
 // 更新设置
@@ -70,7 +71,7 @@ export interface TelemetrySettings {
 
 // 面板持久化设备信息
 export interface PanelLastConnectedDevice {
-  type: "Adb" | "Win32" | "Gamepad" | "MacOS" | "PlayCover" | "Linux"
+  type: DeviceControllerType
   controller_name: string
   fingerprint: string
   adb_path: string

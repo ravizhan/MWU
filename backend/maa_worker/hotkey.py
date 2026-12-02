@@ -3,6 +3,8 @@ from __future__ import annotations
 _DEFAULT_CONTROLLER_TYPE = "Win32"
 _GAMEPAD_CONTROLLER_TYPE = "Gamepad"
 _PLAYCOVER_CONTROLLER_TYPE = "PlayCover"
+# iOS 控制单元接收 Android 键码并自行转换为 HID usage
+_IOS_CONTROLLER_TYPE = "IOS"
 _MAX_MODIFIERS = 2
 
 
@@ -307,6 +309,8 @@ _META_ALIASES = {"CMD", "COMMAND", "WIN", "SUPER"}
 def _key_map_for_controller(controller_type: str | None) -> dict[str, int]:
     if controller_type == _PLAYCOVER_CONTROLLER_TYPE:
         raise ValueError("PlayCover 控制器不支持按键操作")
+    if controller_type == _IOS_CONTROLLER_TYPE:
+        return HOTKEY_KEY_MAP["Adb"]
     return HOTKEY_KEY_MAP.get(
         controller_type or "", HOTKEY_KEY_MAP[_DEFAULT_CONTROLLER_TYPE]
     )

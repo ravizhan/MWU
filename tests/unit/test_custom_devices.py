@@ -99,6 +99,7 @@ class TestCustomDeviceCreateModel:
         ("Adb", "  1.2.3.4:5555  ", "1.2.3.4:5555"),
         ("PlayCover", " 127.0.0.1:1717 ", "127.0.0.1:1717"),
         ("Linux", " /run/user/1000/wayland-1 ", "/run/user/1000/wayland-1"),
+        ("IOS", " 00008110-001A2B3C4D5E6F7G ", "00008110-001A2B3C4D5E6F7G"),
         ("Win32", "00123", "123"),
         ("Win32", " 42 ", "42"),
         ("MacOS", " 0077 ", "77"),
@@ -115,6 +116,7 @@ def test_canonicalize_custom_address_accepts(device_type: str, raw: str, expecte
     [
         ("Adb", "  "),
         ("Linux", "   "),
+        ("IOS", "   "),
         ("Win32", "0"),
         ("Win32", "-1"),
         ("Win32", "abc"),

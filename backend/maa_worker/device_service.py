@@ -5,17 +5,18 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 from maa.controller import (
     AdbController,
     GamepadController,
+    IOSController,
     LinuxController,
     MacOSController,
     PlayCoverController,
     Win32Controller,
 )
-from maa.define import MaaMacOSPermissionEnum
+from maa.define import MaaIOSScreencapMethodEnum, MaaMacOSPermissionEnum
 from maa.toolkit import Toolkit
 
 from backend.core.settings_io import (
@@ -25,8 +26,16 @@ from backend.core.settings_io import (
     read_settings_raw,
 )
 from backend.models.api import CustomDeviceCreate, DeviceModel
-from backend.models.device_address import try_canonicalize_runtime_device_address
-from backend.models.interface import INPUT_METHOD_INTS, controller_method_ints
+from backend.models.device_address import (
+    DeviceType,
+    try_canonicalize_runtime_device_address,
+)
+from backend.models.interface import (
+    INPUT_METHOD_INTS,
+    IOS_CONNECTION_METHOD_INTS,
+    controller_method_ints,
+    ios_screencap_methods,
+)
 
 if TYPE_CHECKING:
     from backend.maa_worker.worker import MaaWorker
@@ -56,7 +65,7 @@ def _is_elevated() -> bool:
 
 def is_controller_supported(controller) -> tuple[bool, str]:
     match controller.type:
-        case "Adb":
+        case "Adb" | "IOS":
             return True, ""
         case "Win32":
             if sys.platform != "win32":
@@ -88,7 +97,7 @@ def is_controller_supported(controller) -> tuple[bool, str]:
 
 def _scan_device_address(device: dict[str, Any]) -> str | None:
     device_type = device.get("type")
-    if device_type in ("Adb", "PlayCover", "Linux"):
+    if device_type in ("Adb", "IOS", "PlayCover", "Linux"):
         return try_canonicalize_runtime_device_address(
             device_type, str(device.get("address", ""))
         )
@@ -171,14 +180,7 @@ class DeviceService:
                 continue
             controller_name = str(item.get("controller_name", "")).strip()
             device_type = item.get("type")
-            if not controller_name or device_type not in (
-                "Adb",
-                "Win32",
-                "Gamepad",
-                "MacOS",
-                "PlayCover",
-                "Linux",
-            ):
+            if not controller_name or device_type not in get_args(DeviceType):
                 continue
             address = try_canonicalize_runtime_device_address(
                 device_type, str(item.get("address", ""))
@@ -351,7 +353,15 @@ class DeviceService:
                 }
             )
 
-        controller_order = ["Adb", "Win32", "Gamepad", "MacOS", "PlayCover", "Linux"]
+        controller_order = [
+            "Adb",
+            "IOS",
+            "Win32",
+            "Gamepad",
+            "MacOS",
+            "PlayCover",
+            "Linux",
+        ]
         return sorted(
             capabilities,
             key=lambda item: (
@@ -386,6 +396,8 @@ class DeviceService:
                     }
                     if data not in devices:
                         devices.append(data)
+            case "IOS":
+                devices.extend(self._find_ios_devices(controller))
             case "Win32":
                 assert controller.win32 is not None
                 methods = controller_method_ints(controller)
@@ -523,6 +535,31 @@ class DeviceService:
                     )
         return devices
 
+    def _find_ios_devices(self, controller) -> list[dict[str, Any]]:
+        ios_config = controller.ios
+        connection = (ios_config.connection if ios_config else None) or "Auto"
+        try:
+            found = Toolkit.find_ios_devices(
+                config=(ios_config.config if ios_config else None) or {},
+                connection_method=IOS_CONNECTION_METHOD_INTS[connection],
+            )
+        except RuntimeError as e:
+            # xdb Server 未运行等情况：记录原因，仍允许手动填写 UDID
+            self.worker.events.send_log(f"iOS 设备扫描失败: {e}")
+            return []
+        udid = ios_config.udid if ios_config else None
+        return [
+            {
+                "type": "IOS",
+                "name": device.name,
+                "address": device.udid,
+                "screencap_methods": device.screencap_methods,
+                "state": device.state,
+            }
+            for device in found
+            if device.udid and (not udid or device.udid == udid)
+        ]
+
     def get_device(self, controller_name: str | None = None) -> dict[str, Any]:
         capabilities = self.build_device_capabilities()
         all_names = [item["name"] for item in capabilities]
@@ -601,9 +638,10 @@ class DeviceService:
 
         Args:
             controller_name: 控制器名称（来自 interface.json 的 controller name）
-            device_type: 设备类型 ("Adb", "Win32", "Gamepad", "MacOS", "PlayCover", "Linux")
+            device_type: 设备类型 ("Adb", "IOS", "Win32", "Gamepad", "MacOS", "PlayCover", "Linux")
             device_address: 设备地址（格式因类型而异）
                 - Adb: IP:PORT 地址，如 "127.0.0.1:5555"
+                - IOS: 设备 UDID
                 - Win32: hWnd 的字符串形式，如 "123456"
                 - Gamepad: "hWnd|gamepad_type" 格式，如 "123456|1"
                 - MacOS: CGWindowID 的字符串形式，如 "1234"
@@ -654,9 +692,9 @@ class DeviceService:
                 address=device_address,
                 uuid="",
             )
-        if device_type == "Linux":
+        if device_type in ("IOS", "Linux"):
             return DeviceModel(
-                type="Linux",
+                type=device_type,
                 controller_name=controller_name,
                 name=device_address,
                 address=device_address,
@@ -730,6 +768,10 @@ class DeviceService:
                     input_methods=int(device_config.input_methods or 0),
                     config=device_config.config or {},
                 )
+            case "IOS":
+                controller = self._create_ios_controller(
+                    selected_controller, device_config
+                )
             case "Win32":
                 # 鼠标与键盘方式分别取自控制器定义（AnchoredTouch 仅支持鼠标），
                 # 未配置时沿用 MaaFramework 默认的 Seize。
@@ -790,6 +832,22 @@ class DeviceService:
         state.last_device_error = conn_fail_msg
         self.worker.events.send_log(state.last_device_error)
         return False
+
+    @staticmethod
+    def _create_ios_controller(
+        selected_controller, device_config: DeviceModel
+    ) -> IOSController:
+        ios_config = selected_controller.ios
+        screencap = ios_screencap_methods(ios_config.screencap if ios_config else None)
+        connection = (ios_config.connection if ios_config else None) or "Auto"
+        return IOSController(
+            udid=device_config.address,
+            screencap_methods=MaaIOSScreencapMethodEnum.Default
+            if screencap is None
+            else screencap,
+            connection_method=IOS_CONNECTION_METHOD_INTS[connection],
+            config=(ios_config.config if ios_config else None) or {},
+        )
 
     def _find_gamescope_instance(self, address: str):
         """按地址或可用性选择 gamescope 实例。
