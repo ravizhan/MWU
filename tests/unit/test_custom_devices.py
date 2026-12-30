@@ -21,6 +21,7 @@ from backend.maa_worker.device_service import (
 )
 from backend.models.api import CustomDeviceCreate
 from backend.models.device_address import canonicalize_custom_device_address
+from backend.models.interface import Controller, LinuxController
 
 
 def _controller(name: str, type_: str) -> SimpleNamespace:
@@ -68,6 +69,23 @@ def app_root(tmp_path: Path) -> Path:
 @pytest.fixture
 def service(app_root: Path) -> DeviceService:
     return DeviceService(_FakeWorker(app_root))  # type: ignore[arg-type]
+
+
+def test_native_custom_declaration_does_not_block_other_controllers(app_root):
+    native = Controller.model_validate(
+        {"type": "Custom", "name": "Native", "custom": {"library": "device.dll"}}
+    )
+    adb = Controller(name="Android", type="Adb")
+    service = DeviceService(_FakeWorker(app_root, [native, adb]))  # type: ignore[arg-type]
+
+    with patch.object(Toolkit, "find_adb_devices", return_value=[]):
+        data = service.get_device()
+
+    assert data["selected_controller"] == adb.name
+    assert {c["type"]: c["enabled"] for c in data["controllers"]} == {
+        "Adb": True,
+        "Custom": False,
+    }
 
 
 class TestCustomDeviceCreateModel:
@@ -261,6 +279,48 @@ class TestLinuxSupport:
                 "address": "/run/user/1000/wayland-1",
             }
         ]
+
+    @pytest.mark.parametrize(
+        ("method", "flag", "socket_key"),
+        [("ExtImage", 2, "wlr_socket_path"), ("Weston", 8, "weston_socket_path")],
+    )
+    def test_wayland_capture_with_uinput(self, app_root, method, flag, socket_key):
+        socket = "/run/user/1000/wayland-2"
+        controller = _controller("LinuxController", "Linux")
+        controller.linux = LinuxController(input="UInput", screencap=method)
+        service = DeviceService(self._linux_worker(app_root, controller))  # type: ignore[arg-type]
+        target = SimpleNamespace(class_name=socket, window_name="Compositor")
+        with patch.object(Toolkit, "find_desktop_windows", return_value=[target]):
+            devices = service.get_device()["devices"]
+        assert [d["address"] for d in devices] == [socket]
+
+        panel = SimpleNamespace(uinputScreenWidth=1280, uinputScreenHeight=720)
+        config = {}
+        device = service.build_device_model_from_config(
+            controller.name, "Linux", socket
+        )
+        with (
+            patch("backend.maa_worker.device_service.load_settings_model") as load,
+            patch(
+                "backend.maa_worker.device_service.LinuxController",
+                _fake_linux_controller(config),
+            ),
+        ):
+            load.return_value.panel = panel
+            service._create_linux_controller(controller, device)
+        assert config["screencap_method"] == flag
+        assert config[socket_key] == socket
+
+    def test_declared_socket_available_without_discovery(self, app_root):
+        controller = _controller("Wayland", "Linux")
+        controller.linux = LinuxController(
+            screencap="ExtImage", wlr_socket_path="wayland-3"
+        )
+        service = DeviceService(self._linux_worker(app_root, controller))  # type: ignore[arg-type]
+        with patch.object(Toolkit, "find_desktop_windows", return_value=[]):
+            assert service.get_device()["devices"] == [
+                {"type": "Linux", "address": "wayland-3"}
+            ]
 
     def test_scans_gamescope_instances(self, app_root: Path):
         controller = _controller("LinuxController", "Linux")

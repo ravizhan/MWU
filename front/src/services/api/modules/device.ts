@@ -1,4 +1,5 @@
 import type { ApiResponse } from "@/services/api/core/types"
+import type { ControllerType } from "@/types/interfaceModel"
 import { fetchAttachment, type DownloadedFile } from "@/services/api/core/attachment"
 
 export interface PostDeviceResult {
@@ -6,14 +7,7 @@ export interface PostDeviceResult {
   message: string
 }
 
-export type DeviceControllerType =
-  | "Adb"
-  | "IOS"
-  | "Win32"
-  | "Gamepad"
-  | "MacOS"
-  | "PlayCover"
-  | "Linux"
+export type DeviceControllerType = Exclude<ControllerType, "Custom">
 
 export interface AdbDevice {
   type: "Adb"
@@ -103,7 +97,7 @@ export interface SaveCustomDeviceResult {
 
 export interface DeviceControllerCapability {
   name: string
-  type: DeviceControllerType
+  type: ControllerType
   label: string
   display_label: string
   icon?: string | null

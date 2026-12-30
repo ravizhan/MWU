@@ -66,12 +66,13 @@ export interface IOSController {
 }
 
 export type LinuxInput = "Wlr" | "UInput" | "Libei"
-export type LinuxScreencap = "Wlr" | "PipeWire"
+export type LinuxScreencap = "Wlr" | "ExtImage" | "PipeWire" | "Weston"
 export type LinuxPipewireSource = "Gamescope" | "Portal"
 
 export interface LinuxController {
   input?: LinuxInput
   screencap?: LinuxScreencap
+  wlr_socket_path?: string
   pipewire_source?: LinuxPipewireSource
   use_win32_vk_code?: boolean
 }
@@ -85,7 +86,15 @@ export interface GamepadController {
   screencap?: GamepadScreencap
 }
 
-export type ControllerType = "Adb" | "IOS" | "Win32" | "MacOS" | "PlayCover" | "Linux" | "Gamepad"
+export type ControllerType =
+  | "Adb"
+  | "IOS"
+  | "Win32"
+  | "MacOS"
+  | "PlayCover"
+  | "Linux"
+  | "Gamepad"
+  | "Custom"
 
 export interface Controller {
   name: string
@@ -100,6 +109,7 @@ export interface Controller {
   playcover?: PlayCoverController
   linux?: LinuxController
   gamepad?: GamepadController
+  custom?: { library: string; config?: Record<string, unknown> }
   display_short_side?: number
   display_long_side?: number
   display_expand?: [number, number]

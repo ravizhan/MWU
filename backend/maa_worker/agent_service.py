@@ -1,5 +1,6 @@
-from importlib import metadata
 from typing import TYPE_CHECKING, Any
+
+from maa.library import Library
 
 from backend.core import json_utils as json
 from backend.core.paths import resolve_app_root
@@ -55,7 +56,7 @@ class AgentService:
             "PI_CLIENT_NAME": "MWU",
             "PI_CLIENT_VERSION": client_version,
             "PI_CLIENT_LANGUAGE": self.worker.text.language(),
-            "PI_CLIENT_MAAFW_VERSION": "v" + metadata.version("maafw"),
+            "PI_CLIENT_MAAFW_VERSION": "v" + Library.version().removeprefix("v"),
             "PI_VERSION": self.worker.interface.version or "",
             "PI_USER_DATA_DIR": str(self.worker.context.app_root),
             "PI_CONTROLLER": json.dumps(

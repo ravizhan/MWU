@@ -7,8 +7,10 @@
 import threading
 from types import SimpleNamespace
 from typing import Any, ClassVar, cast
+from unittest.mock import Mock
 
 import pytest
+from maa.define import MaaStatusEnum, Status
 
 from backend.core.state import AppState
 from backend.maa_worker.event_service import EventService
@@ -31,7 +33,7 @@ def _default_settings(monkeypatch):
 
 
 class _ImmediateJob:
-    done = True
+    status = Status(MaaStatusEnum.succeeded)
 
     def wait(self):
         return self
@@ -42,6 +44,7 @@ class _FakeTasker:
         self.running = False
         self.job: Any = _ImmediateJob()
         self.on_post_stop = None
+        self.posted = 0
 
     def post_stop(self):
         self.running = False
@@ -50,14 +53,17 @@ class _FakeTasker:
         return _ImmediateJob()
 
     def post_task(self, *_args, **_kwargs):
+        self.posted += 1
         return self.job
 
 
 class _FakeInterface:
     label = "FocusTest"
     github = "https://example.invalid/focus"
+    option: ClassVar[dict] = {}
     task: ClassVar[list[SimpleNamespace]] = [
-        SimpleNamespace(name="Smoke", entry="EntrySmoke", option=[])
+        SimpleNamespace(name="Smoke", entry="EntrySmoke", option=[]),
+        SimpleNamespace(name="Second", entry="EntrySecond", option=[]),
     ]
 
 
@@ -191,18 +197,18 @@ def test_modal_after_stop_does_not_block():
 
 
 class _BlockingDoneJob:
-    """首次检查 done 时阻塞，模拟任务已提交但尚未结束。"""
+    """首次读取 status.done 时阻塞，模拟任务已提交但尚未结束。"""
 
     def __init__(self):
         self.done_checked = threading.Event()
         self.release_done = threading.Event()
 
     @property
-    def done(self) -> bool:
+    def status(self) -> Status:
         if not self.done_checked.is_set():
             self.done_checked.set()
             self.release_done.wait(timeout=5)
-        return True
+        return Status(MaaStatusEnum.succeeded)
 
 
 def test_stop_during_last_task_reports_stopped_not_success():
@@ -227,3 +233,33 @@ def test_stop_during_last_task_reports_stopped_not_success():
     finally:
         job.release_done.set()
         thread.join(5)
+
+
+def test_native_cancellation_stops_queue_without_mwu_flag():
+    """外部 post_stop 让 job 以 cancelled 完成时，MWU 未置 stop_flag 也必须停止。"""
+    worker = make_worker()
+    worker.task_state.running = True
+    worker.tasker.job.status = Status(MaaStatusEnum.cancelled)
+    trace = Mock()
+
+    worker.tasks.run_process(["Smoke", "Second"], {}, trace=trace)
+
+    assert worker.tasker.posted == 1
+    assert worker.task_state.last_status == "stopped"
+    assert not any(event.level == "error" for event in drain(worker))
+    trace.task_finished.assert_not_called()
+
+
+@pytest.mark.parametrize("suffix", ["Failed", "Succeeded", "Cancelled"])
+def test_cancelled_status_selects_cancel_template(suffix):
+    worker = make_worker()
+    details = {
+        "status": 6000,
+        "focus": {"Tasker.Task.Cancelled": "cancelled template"},
+    }
+
+    SinkHandler(worker.focus).on_event(f"Tasker.Task.{suffix}", details)
+
+    event = worker.message_conn.get_nowait()
+    assert event.level == "info"
+    assert event.message == "cancelled template"

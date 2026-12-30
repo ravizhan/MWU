@@ -665,7 +665,9 @@ async def _complete_run(
             trace=trace,
         ):
             failure_stage = "start"
-            raise RuntimeError("任务启动失败（可能已有任务在运行）")
+            raise RuntimeError(
+                worker.task_state.last_error or "任务启动失败（可能已有任务在运行）"
+            )
         if state.active_run is not None and state.active_run.run_id == run_id:
             state.active_run.started = True
 
@@ -747,7 +749,7 @@ async def _complete_run(
         if worker is not None:
             try:
                 terminal_event = worker.events.publish_task_terminal(
-                    event_task_list, run_label, status == "success", notify_settings
+                    event_task_list, run_label, status, notify_settings
                 )
             except Exception:
                 logger.exception("发送任务终端事件失败")
@@ -755,7 +757,10 @@ async def _complete_run(
             try:
                 await asyncio.shield(
                     asyncio.to_thread(
-                        _deliver_terminal_side_effects, worker, terminal_event, error
+                        _deliver_terminal_side_effects,
+                        worker,
+                        terminal_event,
+                        error if status == "failed" else None,
                     )
                 )
             except asyncio.CancelledError:

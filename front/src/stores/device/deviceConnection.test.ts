@@ -919,14 +919,17 @@ describe("useDeviceConnectionStore", () => {
       expect(result.message).toBe("panel.selectDeviceType")
     })
 
-    it("fails when selected controller is disabled", async () => {
-      const store = useDeviceConnectionStore()
-      store.controllerCapabilities = [{ ...adbCapability, enabled: false }]
-      store.selectedController = "ADB"
-      const result = await store.connectDevices()
-      expect(result.success).toBe(false)
-      expect(result.message).toBe("panel.selectDeviceType")
-    })
+    it.each(["Adb", "Custom"] satisfies DeviceControllerCapability["type"][])(
+      "rejects a disabled %s controller",
+      async (type) => {
+        const store = useDeviceConnectionStore()
+        store.controllerCapabilities = [{ ...adbCapability, type, enabled: false }]
+        store.selectedController = "ADB"
+        const result = await store.connectDevices()
+        expect(result.success).toBe(false)
+        expect(result.message).toBe("panel.selectDeviceType")
+      },
+    )
 
     it("PlayCover fails on empty address", async () => {
       const store = useDeviceConnectionStore()

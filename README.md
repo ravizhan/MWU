@@ -103,7 +103,9 @@ _✨ 基于 **[Vue](https://github.com/vuejs/vue)** 和 **[FastAPI](https://gith
 
 #### 2. 外挂进程
 
-传统的运行方式。MWU 会通过 `subprocess`，根据 `child_exec` 和 `child_arg` 的配置启动一个独立的子进程作为 Agent Server。
+MWU 在首次执行任务时，根据 `child_exec` 和 `child_args` 启动独立的 AgentServer 进程。
+
+MaaFramework 6.0 使用 MaaAgent 协议 v9，无法连接使用协议 v8 的 5.16.1 AgentServer。升级 MWU 时，请同步更新外部 AgentServer。Python Agent 需要更新独立环境中的 `maafw`，编译发布的 Agent 需要更新随包分发的运行库。修复连接问题后，请重启 MWU。动态加载的 Python Agent 不需要这一步。
 
 - **使用建议**：如果您的 Agent Server 基于 Python 编写且不希望使用“黑魔法”模式，请确保 `agent.child_exec` 中**不包含** `python` 字样 或 设置`agent.embedded`为`False`，并需自行调整 CI 流程以在压缩包内准备独立的 Python 环境。
 

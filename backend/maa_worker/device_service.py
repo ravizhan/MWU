@@ -16,7 +16,12 @@ from maa.controller import (
     PlayCoverController,
     Win32Controller,
 )
-from maa.define import MaaIOSScreencapMethodEnum, MaaMacOSPermissionEnum
+from maa.define import (
+    MaaIOSScreencapMethodEnum,
+    MaaLinuxInputMethodEnum,
+    MaaLinuxScreencapMethodEnum,
+    MaaMacOSPermissionEnum,
+)
 from maa.toolkit import Toolkit
 
 from backend.core.settings_io import (
@@ -40,8 +45,6 @@ from backend.models.interface import (
 if TYPE_CHECKING:
     from backend.maa_worker.worker import MaaWorker
 
-_LINUX_SCREENCAP_METHODS = {"Wlr": 1, "PipeWire": 4}
-_LINUX_INPUT_METHODS = {"Wlr": 1, "UInput": 2, "Libei": 4}
 _MACOS_SCREENCAP_METHODS = {"ScreenCaptureKit": 1}
 _MACOS_INPUT_METHODS = {"GlobalEvent": 1, "PostToPid": 2}
 _MACOS_PERMISSIONS = (
@@ -463,7 +466,7 @@ class DeviceService:
                 pipewire_source = (
                     linux_config.pipewire_source if linux_config else None
                 ) or "Gamescope"
-                if screencap == "Wlr" or input_method == "Wlr":
+                if screencap != "PipeWire" or input_method == "Wlr":
                     for device in Toolkit.find_desktop_windows():
                         socket_path = device.class_name.strip()
                         if not socket_path or socket_path in linux_seen:
@@ -476,6 +479,7 @@ class DeviceService:
                                 "address": socket_path,
                             }
                         )
+                    configured = linux_config.wlr_socket_path if linux_config else None
                 if screencap == "PipeWire" and pipewire_source == "Gamescope":
                     for instance in Toolkit.find_gamescope_instances():
                         if instance.pipewire_node_id == 0:
@@ -778,7 +782,9 @@ class DeviceService:
                 methods = controller_method_ints(selected_controller)
                 controller = Win32Controller(
                     hWnd=device_config.hWnd,
-                    screencap_method=int(device_config.screencap_methods or 0),
+                    screencap_method=int(device_config.screencap_methods or 0)
+                    or methods["screencap"]
+                    or 1,
                     mouse_method=methods["mouse"] or INPUT_METHOD_INTS["Seize"],
                     keyboard_method=methods["keyboard"] or INPUT_METHOD_INTS["Seize"],
                 )
@@ -933,8 +939,8 @@ class DeviceService:
             else "Gamescope"
         )
         config: dict[str, Any] = {
-            "screencap_method": _LINUX_SCREENCAP_METHODS[screencap],
-            "input_method": _LINUX_INPUT_METHODS[input_method],
+            "screencap_method": MaaLinuxScreencapMethodEnum[screencap].value,
+            "input_method": MaaLinuxInputMethodEnum[input_method].value,
             "use_win32_vk_code": bool(linux_config and linux_config.use_win32_vk_code),
         }
         gamescope_instance = None
@@ -955,20 +961,21 @@ class DeviceService:
             config["pw_socket_fd"] = helper.get_pipewire_fd()
             config["pw_node_id"] = helper.get_pipewire_node_id()
             del helper  # 与 MaaPiCli 一致：读完 fd/node 即销毁 helper
-        # 2) Wlr socket
-        if screencap == "Wlr" or input_method == "Wlr":
+        # Weston 截图和 Wlr 输入可同时使用同一个 Wayland socket。
+        if screencap != "PipeWire" or input_method == "Wlr":
             socket_path = device_config.address
-            if socket_path.startswith("gamescope-"):
+            if (
+                socket_path.startswith("gamescope-")
+                or socket_path == _LINUX_PORTAL_ADDRESS
+            ):
                 fail(
-                    "gamescope 设备不支持 Wlr 输入/截图（gamescope 未暴露 wlr 协议），"
-                    "请使用 screencap=PipeWire + pipewire_source=Gamescope，"
-                    "input=Wlr 时请选择 Wayland socket 设备"
+                    f"截图方式 {screencap}、输入方式 {input_method} 需要选择 Wayland socket"
                 )
                 return None
-            if not socket_path:
-                fail("未找到可用的 Wayland socket")
-                return None
-            config["wlr_socket_path"] = socket_path
+            if screencap == "Weston":
+                config["weston_socket_path"] = socket_path
+            if screencap in ("Wlr", "ExtImage") or input_method == "Wlr":
+                config["wlr_socket_path"] = socket_path
         # 3) 输入方式附加参数
         if input_method == "UInput":
             panel = load_settings_model(self._settings_path()).panel

@@ -3,6 +3,7 @@
 import re
 
 import pytest
+from maa.define import MaaWin32ScreencapMethodEnum
 from pydantic import ValidationError
 
 from backend.models.interface import (
@@ -193,6 +194,11 @@ class TestControllerMethodInts:
             "mouse": 1,
             "keyboard": 2,
         }
+
+    @pytest.mark.parametrize("method", ["Foreground", "Background"])
+    def test_win32_capture_combinations(self, method):
+        methods = controller_method_ints(Win32Controller(screencap=method))
+        assert methods["screencap"] == MaaWin32ScreencapMethodEnum[method]
 
     def test_unset_fields_are_none(self):
         assert controller_method_ints(Win32Controller()) == {

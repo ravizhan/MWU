@@ -81,6 +81,7 @@ _STATUS_CN: dict[str, str] = {
     "Starting": "开始",
     "Succeeded": "成功",
     "Failed": "失败",
+    "Cancelled": "已取消",
 }
 
 
@@ -108,7 +109,7 @@ class AutoFocusGenerator:
 
         parts: list[str] = []
 
-        if msg.startswith("Tasker.Task"):
+        if msg.startswith(("Tasker.Task", "Context.Task")):
             if entry:
                 parts.append(f"任务 [{entry}]")
             if uuid:

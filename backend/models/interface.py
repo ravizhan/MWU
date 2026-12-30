@@ -25,8 +25,8 @@ SCREENCAP_METHOD_INTS: dict[str, int] = {
     "DXGI_DesktopDup_Window": 8,
     "PrintWindow": 16,
     "ScreenDC": 32,
-    "Foreground": 64,
-    "Background": 128,
+    "Foreground": 8 | 32,  # DXGI_DesktopDup_Window | ScreenDC
+    "Background": 2 | 16,  # FramePool | PrintWindow
 }
 
 INPUT_METHOD_INTS: dict[str, int] = {
@@ -184,7 +184,8 @@ class LinuxController(BaseModel):
     """Linux 控制器配置（仅 Linux）"""
 
     input: Literal["Wlr", "UInput", "Libei"] | None = None
-    screencap: Literal["Wlr", "PipeWire"] | None = None
+    screencap: Literal["Wlr", "ExtImage", "PipeWire", "Weston"] | None = None
+    wlr_socket_path: str | None = None
     pipewire_source: Literal["Gamescope", "Portal"] | None = "Gamescope"
     use_win32_vk_code: bool | None = False
 
@@ -226,12 +227,19 @@ class GamepadController(BaseModel):
         return validate_regex(v, info)
 
 
+class CustomController(BaseModel):
+    library: str = Field(min_length=1)
+    config: dict[str, Any] | None = None
+
+
 class Controller(BaseModel):
     name: str
     label: str | None = None
     description: str | None = None
     icon: str | None = None
-    type: Literal["Adb", "IOS", "Win32", "MacOS", "PlayCover", "Linux", "Gamepad"]
+    type: Literal[
+        "Adb", "IOS", "Win32", "MacOS", "PlayCover", "Linux", "Gamepad", "Custom"
+    ]
     display_short_side: PositiveInt | None = 720
     display_long_side: PositiveInt | None = None
     display_expand: tuple[PositiveInt, PositiveInt] | None = None
@@ -246,6 +254,7 @@ class Controller(BaseModel):
     playcover: PlayCoverController | None = None
     linux: LinuxController | None = None
     gamepad: GamepadController | None = None
+    custom: CustomController | None = None
 
     @model_validator(mode="after")
     def check_display_fields_mutual_exclusive(self):

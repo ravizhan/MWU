@@ -95,7 +95,7 @@ async def _await_active_task(state: AppState) -> None:
 
 class _FakeEvents:
     def __init__(self, device: "_FakeDevice | None" = None):
-        self.terminal_events: list[tuple[list[str], str | None, bool]] = []
+        self.terminal_events: list[tuple[list[str], str | None, str]] = []
         self.logs: list[str] = []
         self.triggers: list[str] = []
         # 每次推送时设备已尝试连接的次数，用来确认连接失败只在重试用尽后通知
@@ -110,16 +110,16 @@ class _FakeEvents:
         if self._device is not None:
             self.connect_calls_at_notify.append(self._device.connect_calls)
 
-    def publish_task_terminal(self, task_list, run_label, succeeded, settings):
-        self.terminal_events.append((list(task_list), run_label, succeeded))
+    def publish_task_terminal(self, task_list, run_label, status, settings):
+        self.terminal_events.append((list(task_list), run_label, status))
         return SimpleNamespace(notify=[])
 
     def deliver_notification(self, event):
         pass
 
     @property
-    def failed_events(self) -> list[tuple[list[str], str | None, bool]]:
-        return [event for event in self.terminal_events if not event[2]]
+    def failed_events(self) -> list[tuple[list[str], str | None, str]]:
+        return [event for event in self.terminal_events if event[2] == "failed"]
 
 
 def _task(name: str, option: list[str] | None = None, **fields) -> SimpleNamespace:
@@ -482,7 +482,7 @@ class TestSubmitManual:
         assert row.id == admission.run_id
         assert row.status == "success"
         assert row.finished_at is not None
-        assert worker.events.terminal_events == [(["Startup"], "Startup", True)]
+        assert worker.events.terminal_events == [(["Startup"], "Startup", "success")]
 
     async def test_update_in_progress_conflict(self, state: AppState):
         state.update_in_progress = True
@@ -651,7 +651,7 @@ class TestPretaskAdmission:
         assert row.id == admission.run_id
         assert row.status == "stopped"
         assert row.error_message == "任务已终止"
-        assert len(worker.events.failed_events) == 1
+        assert worker.events.terminal_events == [(["Startup"], "Startup", "stopped")]
 
     async def test_empty_task_list_fails_before_pretask_side_effects(
         self, state: AppState
@@ -895,6 +895,7 @@ class TestStopAndCancel:
 
     async def test_prestart_failure_emits_terminal_event(self, state: AppState):
         state.worker = _FakeWorker(start_result=False, ready=True)
+        state.worker.task_state.last_error = "Agent 初始化失败"
 
         admission = await submit_manual(state, make_payload())
         assert admission.accepted is True
@@ -911,6 +912,7 @@ class TestStopAndCancel:
         )
         row = list_executions(state.scheduler_db_path)[0]
         assert row.status == "failed"
+        assert row.error_message == state.worker.task_state.last_error
 
     async def test_stop_during_prestart_cancels_and_clears_slot(
         self, state: AppState, monkeypatch
@@ -946,7 +948,7 @@ class TestStopAndCancel:
         assert worker.tasks.called is False
         assert state.active_run is None
         assert state.active_execution_task is None
-        assert len(worker.events.failed_events) == 1
+        assert worker.events.terminal_events == [(["Startup"], "Startup", "stopped")]
         row = list_executions(state.scheduler_db_path)[0]
         assert row.id == admission.run_id
         assert row.status == "stopped"
@@ -1026,7 +1028,7 @@ class TestTerminalEventOrdering:
         assert admission.accepted is True
         await _await_active_task(state)
 
-        assert worker.events.terminal_events == [(["Startup"], "每日例行", True)]
+        assert worker.events.terminal_events == [(["Startup"], "每日例行", "success")]
 
 
 @pytest.mark.parametrize(

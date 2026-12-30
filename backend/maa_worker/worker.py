@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from backend.core.state import AppState
 
 resource = Resource()
-resource.set_cpu()
+resource.use_cpu()
 
 # 通知附图等待截图的上限；控制器卡住时通知照常只发文字
 NOTIFICATION_SCREENCAP_TIMEOUT = 10.0

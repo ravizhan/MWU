@@ -542,6 +542,15 @@ def run_black_magic(agent_config: Any, maa_worker: "MaaWorker"):
             sys.meta_path.remove(loader)
 
 
+def _agent_connect_error(pi_env: dict[str, str] | None) -> str:
+    version = (pi_env or {}).get("PI_CLIENT_MAAFW_VERSION", "")
+    framework = f"MaaFramework {version}" if version else "MaaFramework"
+    return (
+        f"Agent 连接失败。请检查 AgentServer 日志，确认它与 MWU 的 {framework} "
+        "使用相同的 MaaAgent 协议。修复后请重启 MWU。"
+    )
+
+
 def load_agents(
     agent_configs: list[Any],
     maa_worker: "MaaWorker",
@@ -586,9 +595,10 @@ def load_agents(
                     env=env,
                     cwd=str(maa_worker.context.app_root),
                 )
-                if not agent_client.connect():
-                    raise RuntimeError("Agent连接失败")
+                # 先登记再连接：握手失败或异常时，聚合清理才能回收该进程
                 agent_processes.append(agent_process)
+                if not agent_client.connect():
+                    raise RuntimeError(_agent_connect_error(pi_env))
                 maa_worker.agent_state.agent_client = agent_client
             except Exception as e:
                 maa_worker.events.send_log(f"Agent进程启动失败: {e}")
