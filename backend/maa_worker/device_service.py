@@ -479,7 +479,14 @@ class DeviceService:
                                 "address": socket_path,
                             }
                         )
-                    configured = linux_config.wlr_socket_path if linux_config else None
+                    configured = (
+                        (linux_config.wlr_socket_path or "").strip()
+                        if linux_config
+                        else ""
+                    )
+                    if configured and configured not in linux_seen:
+                        linux_seen.add(configured)
+                        devices.append({"type": "Linux", "address": configured})
                 if screencap == "PipeWire" and pipewire_source == "Gamescope":
                     for instance in Toolkit.find_gamescope_instances():
                         if instance.pipewire_node_id == 0:

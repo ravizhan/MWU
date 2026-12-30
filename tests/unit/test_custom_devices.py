@@ -252,8 +252,11 @@ class TestLinuxSupport:
                 "platform_not_supported",
             )
 
-    def test_scans_wayland_socket_paths(self, app_root: Path):
+    @pytest.mark.parametrize("configured", [None, "  ", " /run/user/1000/wayland-1 "])
+    def test_scans_wayland_socket_paths(self, app_root: Path, configured):
         controller = _controller("LinuxController", "Linux")
+        if configured is not None:
+            controller.linux = LinuxController(wlr_socket_path=configured)
         service = DeviceService(_FakeWorker(app_root, [controller]))  # type: ignore[arg-type]
         scanned = [
             SimpleNamespace(
@@ -314,7 +317,7 @@ class TestLinuxSupport:
     def test_declared_socket_available_without_discovery(self, app_root):
         controller = _controller("Wayland", "Linux")
         controller.linux = LinuxController(
-            screencap="ExtImage", wlr_socket_path="wayland-3"
+            screencap="ExtImage", wlr_socket_path=" wayland-3 "
         )
         service = DeviceService(self._linux_worker(app_root, controller))  # type: ignore[arg-type]
         with patch.object(Toolkit, "find_desktop_windows", return_value=[]):

@@ -20,6 +20,7 @@ from backend.maa_worker.sink_service import SinkHandler
 from backend.maa_worker.task_service import TaskService
 from backend.models.api import RealtimeEvent
 from backend.models.settings import SettingsModel
+from backend.services import telemetry
 
 MSG = "Node.Action.Starting"
 
@@ -44,7 +45,6 @@ class _FakeTasker:
         self.running = False
         self.job: Any = _ImmediateJob()
         self.on_post_stop = None
-        self.posted = 0
 
     def post_stop(self):
         self.running = False
@@ -53,7 +53,6 @@ class _FakeTasker:
         return _ImmediateJob()
 
     def post_task(self, *_args, **_kwargs):
-        self.posted += 1
         return self.job
 
 
@@ -235,31 +234,42 @@ def test_stop_during_last_task_reports_stopped_not_success():
         thread.join(5)
 
 
-def test_native_cancellation_stops_queue_without_mwu_flag():
+def test_native_cancellation_stops_queue_without_mwu_flag(monkeypatch):
     """外部 post_stop 让 job 以 cancelled 完成时，MWU 未置 stop_flag 也必须停止。"""
     worker = make_worker()
     worker.task_state.running = True
     worker.tasker.job.status = Status(MaaStatusEnum.cancelled)
-    trace = Mock()
+    task_spans = {}
 
+    def record_span(*, name, attributes, **_kwargs):
+        if attributes["sentry.op"] == "mwu.task":
+            task_spans[name] = attributes
+        return Mock(
+            set_attribute=attributes.__setitem__, set_attributes=attributes.update
+        )
+
+    monkeypatch.setattr(telemetry.sentry_sdk, "start_span", record_span)
+    trace = telemetry.RunTrace("manual")
     worker.tasks.run_process(["Smoke", "Second"], {}, trace=trace)
+    trace.finish(
+        worker.task_state.last_status, worker.task_state.last_error, stage=None
+    )
 
-    assert worker.tasker.posted == 1
     assert worker.task_state.last_status == "stopped"
-    assert not any(event.level == "error" for event in drain(worker))
-    trace.task_finished.assert_not_called()
+    assert task_spans.keys() == {"Smoke"}
+    assert task_spans["Smoke"]["task.result"] == "cancelled"
+    assert not any(event.level in ("error", "success") for event in drain(worker))
 
 
+@pytest.mark.parametrize("prefix", ["Tasker.Task", "Context.Task"])
 @pytest.mark.parametrize("suffix", ["Failed", "Succeeded", "Cancelled"])
-def test_cancelled_status_selects_cancel_template(suffix):
+def test_cancelled_status_selects_cancel_template(prefix, suffix):
     worker = make_worker()
-    details = {
-        "status": 6000,
-        "focus": {"Tasker.Task.Cancelled": "cancelled template"},
-    }
+    template = f"{prefix} cancelled"
+    details = {"status": 6000, "focus": {f"{prefix}.Cancelled": template}}
 
-    SinkHandler(worker.focus).on_event(f"Tasker.Task.{suffix}", details)
+    SinkHandler(worker.focus).on_event(f"{prefix}.{suffix}", details)
 
     event = worker.message_conn.get_nowait()
     assert event.level == "info"
-    assert event.message == "cancelled template"
+    assert event.message == template

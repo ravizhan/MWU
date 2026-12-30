@@ -27,11 +27,11 @@ dependencies = [
 dev = [
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
-    "ruff>=0.17.2",
-    "ty>=0.0.91",
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
 ]
 build = [
-    "nuitka[all]>=4.3.4",
+    "nuitka[all]>=4.4",
 ]
 
 [tool.pytest.ini_options]

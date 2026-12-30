@@ -72,11 +72,11 @@ class SinkHandler:
         2. FocusEventProcessor 按 display_channels 分发到 SSE / 系统通知
         """
         # 6.0 的兼容回调可能沿用旧消息名，取消以 status 为准。
-        if details.get("status") == MaaStatusEnum.cancelled and msg in (
-            "Tasker.Task.Succeeded",
-            "Tasker.Task.Failed",
-        ):
-            msg = "Tasker.Task.Cancelled"
+        if details.get("status") == MaaStatusEnum.cancelled:
+            if msg in ("Tasker.Task.Succeeded", "Tasker.Task.Failed"):
+                msg = "Tasker.Task.Cancelled"
+            elif msg in ("Context.Task.Succeeded", "Context.Task.Failed"):
+                msg = "Context.Task.Cancelled"
         if UnifiedFocusResolver.effective_trace(msg, details):
             telemetry.trace_node(msg, details)
         event = self._resolver.resolve(msg, details, self._translate)
