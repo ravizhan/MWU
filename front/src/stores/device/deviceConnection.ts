@@ -486,7 +486,7 @@ export const useDeviceConnectionStore = defineStore("deviceConnection", {
       const [result] = await tryCatch(() =>
         postCustomDevice({
           controller_name: controllerName,
-          type: capability.type,
+          type: parseResult.data.type,
           address,
         }),
       )
@@ -733,7 +733,11 @@ export const useDeviceConnectionStore = defineStore("deviceConnection", {
 
       const base = configStore.buildExecutionPayload(compatibleTaskIds)
       const controllerName = this.selectedControllerName || ""
-      const deviceType = this.selectedControllerCapability?.type || "Adb"
+      const deviceType = this.selectedControllerCapability?.type
+      if (!deviceType || deviceType === "Custom") {
+        showGlobalMessage("error", t("panel.selectDeviceType"))
+        return { kind: "failed" }
+      }
       let deviceAddress = buildDeviceAddress(this.selectedDevice)
       if (deviceType === "PlayCover") {
         const playCoverResult = this.buildPlayCoverDevice()

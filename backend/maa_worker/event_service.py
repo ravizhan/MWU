@@ -6,6 +6,7 @@ import plyer
 
 from backend.core.settings_io import default_settings_path, load_settings_model
 from backend.models.api import RealtimeEvent, RealtimeEventLevel, RealtimeEventName
+from backend.models.scheduler import ExecutionStatus
 from backend.models.settings import Notification, NotificationTrigger, SettingsModel
 from backend.services.notification import send_external
 
@@ -163,7 +164,7 @@ class EventService:
         self,
         task_list: list[str],
         run_label: str | None,
-        succeeded: bool,
+        status: ExecutionStatus,
         settings: SettingsModel,
     ) -> RealtimeEvent:
         """同步入队 task.completed / task.failed，不走节流 sleep。
@@ -173,7 +174,17 @@ class EventService:
         通知等慢操作由 deliver_notification 另行处理。
         """
         subject = run_label or self._build_task_subject(task_list)
-        if succeeded:
+        if status == "stopped":
+            # 沿用非成功终态让客户端结束运行，不触发失败通知。
+            event = RealtimeEvent(
+                event="task.failed",
+                level="info",
+                message=f"{subject} 已停止",
+                time=current_time(),
+                notify=[],
+                title="任务停止",
+            )
+        elif status == "success":
             notify = ["notification"] if settings.notification.notifyOnComplete else []
             event = RealtimeEvent(
                 event="task.completed",

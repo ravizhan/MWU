@@ -138,6 +138,19 @@ def test_stalled_notification_capture_times_out(monkeypatch):
     assert logs == ["通知截图超时，本次只发送文字"]
 
 
+def test_stopped_run_clears_ui_without_failure_notification():
+    worker = SimpleNamespace(message_conn=SimpleQueue())
+    events = EventService(cast(Any, worker))
+    settings = SettingsModel(notification=Notification(notifyOnError=True))
+
+    events.publish_task_terminal(["Daily"], "Daily", "stopped", settings)
+
+    event = worker.message_conn.get_nowait()
+    assert event.event == "task.failed"  # 保持现有 SSE 终态，前端据此结束运行
+    assert event.level == "info"
+    assert not event.notify
+
+
 def test_wecom_sends_screenshot_after_text(monkeypatch):
     posts: list[dict[str, Any]] = []
 

@@ -93,6 +93,9 @@ class TaskService:
             return False
 
         if not self.worker.agents.ensure_started_once():
+            self.worker.task_state.last_error = (
+                "Agent 初始化失败，请检查日志，修复后重启 MWU"
+            )
             return False
 
         state = self.worker.task_state
@@ -188,19 +191,20 @@ class TaskService:
                 else:
                     task_result = self.worker.tasker.post_task(task_definition.entry)
                 self.worker.events.send_log("正在运行任务: " + queued_task_name)
-                while not task_result.done:
+                while not (job_status := task_result.status).done:
                     time.sleep(0.5)
                     if state.stop_flag:
                         self.worker.tasker.post_stop().wait()
                         self._finish_stopped()
                         return
+                # 外部 post_stop 不会设置 MWU 的 stop_flag。取消不计入单项成败。
+                if state.stop_flag or job_status.cancelled:
+                    self._finish_stopped()
+                    return
+                succeeded = job_status.succeeded
                 if trace is not None:
-                    trace.task_finished(queued_task_name, bool(task_result.succeeded))
-                # 停止打断的任务不算单项成败
-                if not state.stop_flag:
-                    self._notify_task_result(
-                        task_definition, bool(task_result.succeeded)
-                    )
+                    trace.task_finished(queued_task_name, succeeded)
+                self._notify_task_result(task_definition, succeeded)
             if state.stop_flag:
                 self._finish_stopped()
                 return
